@@ -1,0 +1,162 @@
+-- Diesel n Steel — AutoFarm Coin & EXP
+-- Paste into executor. Toggle with AutoCoin / AutoExp.
+-- DISCLAIMER: Use at your own risk. Might be detected by anti-cheat.
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local player = Players.LocalPlayer
+local char = player.Character or player.CharacterAdded:Wait()
+local hrp = char:WaitForChild("HumanoidRootPart")
+
+-- Settings (edit as you like)
+_G.AutoCoin = true     -- set to false to stop coin farming
+_G.AutoExp  = true     -- set to false to stop exp farming
+local TELEPORT_DELAY = 0.10  -- pause after teleport before touching
+local TOUCH_REPEAT = 2       -- touches per found pickup
+local SEARCH_INTERVAL = 1.0  -- seconds between search passes
+
+-- Utility: safe wait
+local function safeWait(t)
+    if t and t > 0 then wait(t) end
+end
+
+-- Utility: attempt to call remote events/functions that look like coin/exp collectors
+local function attemptRemoteCollect(keyword)
+    pcall(function()
+        for _,v in pairs(ReplicatedStorage:GetDescendants()) do
+            if (v:IsA("RemoteEvent") or v:IsA("RemoteFunction")) and v.Name:lower():find(keyword) then
+                -- Try FireServer / InvokeServer with no args (many games accept this)
+                local success, res = pcall(function()
+                    if v:IsA("RemoteEvent") then
+                        v:FireServer()
+                    else
+                        v:InvokeServer()
+                    end
+                end)
+                if success then
+                    -- returned true; we tried one remote
+                    return true
+                end
+            end
+        end
+    end)
+    return false
+end
+
+-- Utility: firetouchinterest (works with most collectable parts)
+local function touchPart(part)
+    if not part or not part:IsA("BasePart") then return end
+    -- ensure character exists
+    char = player.Character
+    if not char then return end
+    hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return end
+    -- teleport close enough (but not inside)
+    local safePos = part.Position + Vector3.new(0, 3, 0)
+    local ok, err = pcall(function()
+        hrp.CFrame = CFrame.new(safePos)
+    end)
+    if not ok then return end
+    safeWait(TELEPORT_DELAY)
+    for i=1, TOUCH_REPEAT do
+        pcall(function()
+            firetouchinterest(part, hrp, 0)
+            wait(0.01)
+            firetouchinterest(part, hrp, 1)
+        end)
+        wait(0.02)
+    end
+end
+
+-- Find candidate parts in workspace by name heuristics
+local function findPickupsByKeywords(keywords)
+    local found = {}
+    for _, obj in pairs(workspace:GetDescendants()) do
+        if obj:IsA("BasePart") and obj.Transparency < 1 then
+            local nm = (obj.Name or ""):lower()
+            for _,kw in ipairs(keywords) do
+                if nm:find(kw) then
+                    table.insert(found, obj)
+                    break
+                end
+            end
+        end
+    end
+    return found
+end
+
+-- Main coin auto loop (tries remote, then part-touch)
+spawn(function()
+    while true do
+        if _G.AutoCoin then
+            -- 1) Try remotes first
+            local remoted = attemptRemoteCollect("coin") or attemptRemoteCollect("collectcoin") or attemptRemoteCollect("pickupcoin") or attemptRemoteCollect("claimcoin")
+            if not remoted then
+                -- 2) Search for parts named like coins
+                local coins = findPickupsByKeywords({"coin", "gold", "coint", "money", "cash"})
+                for _,c in ipairs(coins) do
+                    if not _G.AutoCoin then break end
+                    pcall(touchPart, c)
+                end
+            end
+        end
+        wait(SEARCH_INTERVAL)
+    end
+end)
+
+-- Main EXP auto loop (tries remote, then part-touch)
+spawn(function()
+    while true do
+        if _G.AutoExp then
+            local remoted = attemptRemoteCollect("exp") or attemptRemoteCollect("xp") or attemptRemoteCollect("experience") or attemptRemoteCollect("claimxp")
+            if not remoted then
+                -- Search for parts or orbs named like xp/exp
+                local exps = findPickupsByKeywords({"exp", "xp", "experience", "lvl", "levelup"})
+                for _,e in ipairs(exps) do
+                    if not _G.AutoExp then break end
+                    pcall(touchPart, e)
+                end
+            end
+        end
+        wait(SEARCH_INTERVAL)
+    end
+end)
+
+-- Optional: fallback: attempt to touch NPC drops inside common folders like workspace.Pickups or workspace.DroppedItems
+spawn(function()
+    while true do
+        if _G.AutoCoin or _G.AutoExp then
+            local commonFolders = {"Pickups", "Dropped", "Drops", "PickUpFolder", "Coins", "EXP"}
+            for _,folderName in ipairs(commonFolders) do
+                local folder = workspace:FindFirstChild(folderName, true)
+                if folder then
+                    for _,part in pairs(folder:GetDescendants()) do
+                        if part:IsA("BasePart") then
+                            local nm = (part.Name or ""):lower()
+                            if _G.AutoCoin and (nm:find("coin") or nm:find("gold")) then
+                                pcall(touchPart, part)
+                            elseif _G.AutoExp and (nm:find("exp") or nm:find("xp")) then
+                                pcall(touchPart, part)
+                            end
+                            if not (_G.AutoCoin or _G.AutoExp) then break end
+                        end
+                    end
+                end
+            end
+        end
+        wait(2)
+    end
+end)
+
+-- Simple on-screen toggle via chat commands (type in chat)
+Players.LocalPlayer.Chatted:Connect(function(msg)
+    local m = msg:lower()
+    if m == "!autocoin on" then _G.AutoCoin = true; print("AutoCoin ON") end
+    if m == "!autocoin off" then _G.AutoCoin = false; print("AutoCoin OFF") end
+    if m == "!autoexp on" then _G.AutoExp = true; print("AutoExp ON") end
+    if m == "!autoexp off" then _G.AutoExp = false; print("AutoExp OFF") end
+end)
+
+print("Diesel n Steel AutoFarm running. Use chat commands: !autocoin on/off , !autoexp on/off")
